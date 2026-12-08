@@ -36,10 +36,11 @@ permissions:
   contents: read
 
 # Only a pull request's run is cancelled by a newer one. A push to main is measured from the push
-# before it, so a cancelled push run would leave that push's changes untested; and the weekly
-# full run has a group of its own, so a push neither cancels it nor is cancelled by it.
+# before it, so every other run has a group of its own commit: GitHub cancels a run waiting in a
+# group when a newer one joins it, even without cancel-in-progress, and a cancelled push run would
+# leave that push's changes untested.
 concurrency:
-  group: ci-${{ github.event_name }}-${{ github.ref }}
+  group: ci-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -77,6 +78,8 @@ jobs:
           # merge base with the default branch, so a documentation commit cannot carry a red code
           # commit through. No base to compare with (a before commit this clone lacks, a
           # schedule, a manual run): no files, which scope reads as unknown-change and runs in full.
+          # A force push that moves main back to a commit the clone holds diffs as changed, and
+          # the diff run then finds nothing to check: that commit was checked when it landed.
           base="$PR_BASE"
           if [ "$EVENT" = push ]; then
             if [ "$REF" = "refs/heads/$DEFAULT" ]; then
