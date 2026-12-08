@@ -1,0 +1,12 @@
+version: 1
+
+# Markdown that is a real input of the tests or of the program, so the scope gate of ci.yml
+# judges a change to it as code, not documentation (actionsqaci.docsOnlyPush, scopedRun).
+docsOnly:
+  inputs:
+    - path: CHANGELOG.md
+      reason: tests/py_qa/test_release.py fails unless the latest changelog heading names the version in pyproject.toml
+    - path: README.md
+      reason: tests/py_qa/test_release.py fails unless the install line in the README pins the version in pyproject.toml
+    - path: src/**
+      reason: The bundled defence pages under src/ are what py-qa rule-doc prints and the docs lane checks for every defence
