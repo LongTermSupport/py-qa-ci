@@ -1,12 +1,18 @@
 # py-qa-ci runs its own pipeline on itself: the bundled Pylint defences, the suppression
 # scan, the record and the documentation check all run on this source exactly as they run in a
 # consuming project. CI is set, so the formatter checks rather than fixes.
+#
+# The standard of actionsqaci.scopedRun: the Scope job decides once whether a change is docs,
+# changed or full, and every other job skips on docs and reads the answer. A changed run is
+# `py-qa run --diff` from the gate's base; a full run (a change to what judges everything, a run
+# started by hand, the weekly run) is `py-qa run`, with the coverage verdict.
 name: CI
 
 # A push that changes only documentation starts no run; pull requests are never filtered.
 # CHANGELOG.md stays in (tests/py_qa/test_release.py holds its latest heading to the version), and
 # so does src/ whole (the bundled defence pages). README.md, which that test also reads, is left
-# out: a README-only change is tested on its pull request.
+# out: a README-only change is tested on its pull request. .github/actions-qa-ci.yml declares
+# these files as inputs, so the scope gate does not take them for documentation.
 on:
   push:
     branches: [main]
@@ -22,6 +28,8 @@ on:
       - ".github/**"
   pull_request:
   workflow_dispatch:
+  schedule:
+    - cron: "23 5 * * 1"
 
 permissions:
   contents: read
@@ -31,14 +39,75 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  scope:
+    name: Scope
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      scope: ${{ steps.gate.outputs.scope }}
+      base: ${{ steps.gate.outputs.base }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: LongTermSupport/actions-qa-ci@a300cf22b89fb2cb6ec7e34a936df80c89c3d6b5 # v0.4.0
+        with:
+          args: version
+      - name: Decide the scope of the change
+        id: gate
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          HEAD_REF: ${{ github.head_ref }}
+          TITLE: ${{ github.event.pull_request.title }}
+          DEFAULT: ${{ github.event.repository.default_branch }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          # A pull request is measured from its base. A push to the default branch from the push
+          # before it. A push to any other branch from its merge base with the default branch: the
+          # whole branch, not the last push, so a documentation commit cannot carry a red code
+          # commit through. No base to compare with (a new branch with no merge base, a force
+          # push, a schedule): no files, which scope reads as unknown-change and runs in full.
+          base="$PR_BASE"
+          if [ "$EVENT" = push ]; then
+            if [ "$REF" = "refs/heads/$DEFAULT" ]; then
+              base="$BEFORE"
+            else
+              base="$(git merge-base "origin/$DEFAULT" "$GITHUB_SHA" 2>/dev/null || true)"
+            fi
+          fi
+          changed=""
+          if [ -n "$base" ] && git cat-file -e "$base^{commit}" 2>/dev/null; then
+            changed="$(git diff --name-only --no-renames "$base" "$GITHUB_SHA")"
+          fi
+          printf 'base=%s\n' "$base" >> "$GITHUB_OUTPUT"
+          printf '%s\n' "$changed" |
+            actions-qa scope --event "$EVENT" --ref "$REF" --head-ref "$HEAD_REF" --title "$TITLE" | tee -a "$GITHUB_OUTPUT"
+
+  # Every Python version on amd64 and arm64: a project installs py-qa-ci on either, and its
+  # tools (Ruff, mypy, uv) ship a build per architecture.
   qa:
-    runs-on: ubuntu-latest
+    name: qa (${{ matrix.python-version }}, ${{ matrix.runner }})
+    needs: scope
+    # A failed gate leaves the scope empty, which is not docs, so the job runs in full.
+    if: ${{ !cancelled() && needs.scope.outputs.scope != 'docs' }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         python-version: ["3.11", "3.12", "3.13"]
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
@@ -48,13 +117,23 @@ jobs:
           python -m pip install uv==0.12.24
           uv sync --locked --python "$(command -v python)"
       - name: py-qa run
-        run: uv run py-qa run
+        env:
+          SCOPE: ${{ needs.scope.outputs.scope }}
+          BASE: ${{ needs.scope.outputs.base }}
+        run: |
+          set -euo pipefail
+          if [ "$SCOPE" = changed ]; then
+            uv run py-qa run --diff --base "$BASE"
+          else
+            uv run py-qa run
+          fi
 
-  # The workflow lint (LongTermSupport/actions-qa-ci), on pull requests.
+  # The workflow lint (LongTermSupport/actions-qa-ci).
   actions-qa-ci:
     name: actions-qa-ci
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.scope != 'docs' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: read
@@ -62,4 +141,4 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: LongTermSupport/actions-qa-ci@2784a484769348f14ed780db9b45cd3a402bf31e # v0.1.0
+      - uses: LongTermSupport/actions-qa-ci@a300cf22b89fb2cb6ec7e34a936df80c89c3d6b5 # v0.4.0
