@@ -12,7 +12,8 @@ name: CI
 # CHANGELOG.md stays in (tests/py_qa/test_release.py holds its latest heading to the version), and
 # so does src/ whole (the bundled defence pages). README.md, which that test also reads, is left
 # out: a README-only change is tested on its pull request. .github/actions-qa-ci.yml declares
-# these files as inputs, so the scope gate does not take them for documentation.
+# CHANGELOG.md, README.md and src/** as inputs, so the scope gate takes none of them for
+# documentation.
 on:
   push:
     branches: [main]
@@ -34,9 +35,12 @@ on:
 permissions:
   contents: read
 
+# Only a pull request's run is cancelled by a newer one. A push to main is measured from the push
+# before it, so a cancelled push run would leave that push's changes untested; and the weekly
+# full run has a group of its own, so a push neither cancels it nor is cancelled by it.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   scope:
@@ -69,10 +73,10 @@ jobs:
         run: |
           set -euo pipefail
           # A pull request is measured from its base. A push to the default branch from the push
-          # before it. A push to any other branch from its merge base with the default branch: the
-          # whole branch, not the last push, so a documentation commit cannot carry a red code
-          # commit through. No base to compare with (a new branch with no merge base, a force
-          # push, a schedule): no files, which scope reads as unknown-change and runs in full.
+          # before it. A push to any other branch (none today: push is filtered to main) from its
+          # merge base with the default branch, so a documentation commit cannot carry a red code
+          # commit through. No base to compare with (a before commit this clone lacks, a
+          # schedule, a manual run): no files, which scope reads as unknown-change and runs in full.
           base="$PR_BASE"
           if [ "$EVENT" = push ]; then
             if [ "$REF" = "refs/heads/$DEFAULT" ]; then
