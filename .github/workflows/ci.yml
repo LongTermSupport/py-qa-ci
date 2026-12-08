@@ -120,17 +120,15 @@ jobs:
         run: |
           python -m pip install uv==0.12.24
           uv sync --locked --python "$(command -v python)"
+      # Any scope but changed (full, or empty when the gate failed) runs every lane in full.
       - name: py-qa run
+        if: needs.scope.outputs.scope != 'changed'
+        run: uv run py-qa run
+      - name: py-qa run --diff
+        if: needs.scope.outputs.scope == 'changed'
         env:
-          SCOPE: ${{ needs.scope.outputs.scope }}
           BASE: ${{ needs.scope.outputs.base }}
-        run: |
-          set -euo pipefail
-          if [ "$SCOPE" = changed ]; then
-            uv run py-qa run --diff --base "$BASE"
-          else
-            uv run py-qa run
-          fi
+        run: uv run py-qa run --diff --base "$BASE"
 
   # The workflow lint (LongTermSupport/actions-qa-ci).
   actions-qa-ci:
