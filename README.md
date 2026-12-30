@@ -1,3 +1,5 @@
+<img src="assets/favicon/qa-favicon.png" alt="" width="96">
+
 # py-qa-ci
 
 One QA entry point for Python projects, built for the Defence Before Fix method

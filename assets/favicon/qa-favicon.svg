@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <title>QA tools</title>
+  <!-- Shield halves: light olive green and pastel blue -->
+  <path fill="#aec264" d="M256 18 L38 90 L38 248 C38 372 126 450 256 496 Z"/>
+  <path fill="#a9d1f0" d="M256 18 L474 90 L474 248 C474 372 386 450 256 496 Z"/>
+  <!-- Shield rim -->
+  <path fill="none" stroke="#46561f" stroke-width="24" stroke-linejoin="round" d="M256 18 L474 90 L474 248 C474 372 386 450 256 496 C126 450 38 372 38 248 L38 90 Z"/>
+  <!-- Tick: dark casing, then white -->
+  <path fill="none" stroke="#46561f" stroke-width="108" stroke-linecap="round" stroke-linejoin="round" d="M142 254 L224 336 L374 178"/>
+  <path fill="none" stroke="#ffffff" stroke-width="64" stroke-linecap="round" stroke-linejoin="round" d="M142 254 L224 336 L374 178"/>
+</svg>
