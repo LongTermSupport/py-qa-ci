@@ -1,0 +1,44 @@
+#!/bin/bash
+#
+# DAEMON-OWNED FILE - do not edit. Deployed into your project by the
+# claude-code-hooks-daemon installer and refreshed on every upgrade, so local
+# changes are discarded. See CLAUDE/LLM-INSTALL.md, "Which Files Under
+# .claude/ Are Yours?", for the full list and the linter exclusions.
+#
+# Claude Code Hooks - Stop Forwarder
+#
+# Forwards Stop hook calls to daemon via Unix socket.
+# CRITICAL: Pipes JSON directly - NEVER store in shell variables.
+# CRITICAL: All errors output valid JSON to stdout for agent visibility.
+#
+# Plan 00101 Phase 9: forward_stop_event in init.sh translates the daemon's
+# JSON decision=block response into the exit-code-2 + stderr contract that
+# Claude Code v2.1.114 honours for hard re-entry. The daemon CANNOT set
+# this process's exit code from its own Python — the bash wrapper must.
+#
+
+set -uo pipefail  # not -e: forward_stop_event returns 2 on block (desired)
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# --- init.sh parse guard (generated; Plan 00552) ---
+_ip_file="$SCRIPT_DIR/../init.sh"
+if ! _ip_err="$(bash -n "$_ip_file" 2>&1)"; then
+    _ip_msg="hooks daemon: $_ip_file does not parse (merge conflict markers?), so hooks are not running. Repair: run .claude/hooks-daemon/bin/hooks-daemon repair-install from the project root."
+    echo "HOOKS DAEMON ERROR [init_sh_unparseable]: $_ip_msg $_ip_err" >&2
+    _ip_json="${_ip_msg//\\/\\\\}"; _ip_json="${_ip_json//\"/\\\"}"
+    printf '{"systemMessage":"%s"}\n' "$_ip_json"
+    exit 0
+fi
+unset _ip_file _ip_err
+# --- end init.sh parse guard ---
+source "$SCRIPT_DIR/../init.sh"
+
+# Try to start daemon - if it fails, output proper JSON error to stdout
+if ! ensure_daemon; then
+    emit_hook_error "Stop" "daemon_startup_failed" \
+        "Failed to start hooks daemon. Use the hooks-daemon skill to check logs (Skill tool: skill=hooks-daemon, args=logs)"
+    exit 0  # Exit 0 so Claude processes the JSON response
+fi
+
+forward_stop_event "Stop"
+exit $?  # propagate 0 (allow) or 2 (block / hard re-entry)

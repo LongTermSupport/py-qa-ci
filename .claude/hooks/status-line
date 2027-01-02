@@ -1,0 +1,129 @@
+#!/bin/bash
+#
+# DAEMON-OWNED FILE - do not edit. Deployed into your project by the
+# claude-code-hooks-daemon installer and refreshed on every upgrade, so local
+# changes are discarded. See CLAUDE/LLM-INSTALL.md, "Which Files Under
+# .claude/ Are Yours?", for the full list and the linter exclusions.
+#
+# Claude Code Hooks - Status Line
+#
+# Forwards Status event to daemon via Unix socket and outputs plain text.
+# This hook is called by Claude Code to populate the status line display.
+#
+
+set -euo pipefail
+
+# --- status fast path (generated; Plan 00542) ---
+_rl_src="${BASH_SOURCE[0]}"
+if [[ "$_rl_src" == /*/.claude/hooks/* && ! -f "${_rl_src%/.claude/hooks/*}/.git" ]]; then
+    _rl_root="${_rl_src%/.claude/hooks/*}"
+    _rl_dir="$_rl_root/.claude/hooks-daemon/untracked"
+    _rl_sfx="-${HOSTNAME:-localhost}"; _rl_sfx="${_rl_sfx// /-}"
+    if [[ "$_rl_sfx" == *[[:upper:]]* ]]; then
+        for _rl_c in Aa Bb Cc Dd Ee Ff Gg Hh Ii Jj Kk Ll Mm Nn Oo Pp Qq Rr Ss Tt Uu Vv Ww Xx Yy Zz; do
+            _rl_sfx="${_rl_sfx//${_rl_c:0:1}/${_rl_c:1:1}}"
+        done
+    fi
+    _rl_events_dir="${HOOKS_DAEMON_EVENTS_DIR:-$_rl_dir/events$_rl_sfx}"
+    if [[ -z "${HOOKS_DAEMON_EVENTS_DIR:-}" && ! -d "$_rl_events_dir" ]]; then
+        _rl_loc="$_rl_dir/events$_rl_sfx.location"
+        if [[ -r "$_rl_loc" ]] \
+            && { IFS= read -r _rl_loc_dir && IFS= read -r _rl_loc_events; } < "$_rl_loc" \
+            && [[ "$_rl_loc_dir" == "$_rl_dir" && -n "$_rl_loc_events" ]]; then
+            _rl_events_dir="$_rl_loc_events"
+        fi
+    fi
+    _sf_sock="$_rl_events_dir/status-line.sock"
+    # One red line naming the fault and its fix, then exit 0: the status line
+    # is the loud channel and nothing below falls back silently.
+    _sf_loud() { printf '\033[31m%s\033[0m\n' "$1"; exit 0; }
+    _rl_bin="${HOOKS_DAEMON_RELAY_BINARY:-$_rl_dir/bin/hooks-relay}"
+    if [[ ! -x "$_rl_bin" ]]; then
+        _sf_loud "⚠ hooks-relay missing or not executable ($_rl_bin): run bin/hooks-daemon transport on"
+    fi
+    if [[ -S "$_sf_sock" ]]; then
+        _sf_payload=""; _sf_rc=0
+        # read returns 1 at a normal EOF (no trailing NUL), above 1 on a real fault.
+        IFS= read -r -d '' _sf_payload || _sf_rc=$?
+        if [[ "$_sf_rc" -gt 1 ]]; then
+            _sf_loud "⚠ status line could not read its input (read status $_sf_rc)"
+        fi
+        _sf_req="${_sf_payload%"${_sf_payload##*[![:space:]]}"}"
+        _sf_req="${_sf_req#"${_sf_req%%[![:space:]]*}"}"
+        if [[ "$_sf_req" == "{"*"}" ]]; then
+            _sf_req="${_sf_req%\}}"
+            _sf_req="${_sf_req%"${_sf_req##*[![:space:]]}"}"
+            if [[ "$_sf_req" != "{" ]]; then _sf_req+=","; fi
+            _sf_req+='"hooks_daemon_raw_text":true'
+            if [[ "${COLUMNS:-}" =~ ^[1-9][0-9]{0,8}$ ]]; then
+                _sf_req+=",\"terminal_columns\":$COLUMNS"
+            fi
+            if [[ "${LINES:-}" =~ ^[1-9][0-9]{0,8}$ ]]; then
+                _sf_req+=",\"terminal_lines\":$LINES"
+            fi
+            _sf_req+="}"
+            _sf_reply=""; _sf_rc=0
+            _sf_reply="$("$_rl_bin" "$_sf_sock" --no-fallback --timeout-ms "2000" <<< "$_sf_req")" || _sf_rc=$?
+            # The ONE hand-off: no daemon answered. The start-up path below starts
+            # it and already reports loudly; every other outcome is judged here.
+            if [[ "$_sf_rc" -ne 10 ]]; then
+                if [[ "$_sf_rc" -eq 11 ]]; then
+                    _sf_loud "⚠ status timed out after 2s (daemon busy)"
+                fi
+                if [[ "$_sf_rc" -ne 0 ]]; then
+                    _sf_loud "⚠ status client failed (exit $_sf_rc)"
+                fi
+                if [[ -z "$_sf_reply" ]]; then
+                    _sf_loud "⚠ empty status reply (timed out after 2s, or protocol fault): run bin/hooks-daemon restart"
+                fi
+                if [[ "$_sf_reply" != $'\x1e'* ]]; then
+                    _sf_loud "⚠ daemon older than its forwarder: run bin/hooks-daemon restart"
+                fi
+                _sf_reply="${_sf_reply#$'\x1e'}"
+                if [[ -z "$_sf_reply" ]]; then
+                    _sf_loud "⚠ empty status reply (sentinel only): run bin/hooks-daemon restart"
+                fi
+                printf '%s\n' "$_sf_reply"
+                exit 0
+            fi
+        fi
+        # Hand-off: give the legacy path the stdin it was owed.
+        exec 0<<< "$_sf_payload"
+    fi
+fi
+# --- end status fast path ---
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# --- init.sh parse guard (generated; Plan 00552) ---
+_ip_file="$SCRIPT_DIR/../init.sh"
+if ! _ip_err="$(bash -n "$_ip_file" 2>&1)"; then
+    _ip_msg="hooks daemon: $_ip_file does not parse (merge conflict markers?), so hooks are not running. Repair: run .claude/hooks-daemon/bin/hooks-daemon repair-install from the project root."
+    echo "HOOKS DAEMON ERROR [init_sh_unparseable]: $_ip_msg $_ip_err" >&2
+    printf '⚠ %s\n' "$_ip_msg"
+    exit 0
+fi
+unset _ip_file _ip_err
+# --- end init.sh parse guard ---
+source "$SCRIPT_DIR/../init.sh"
+
+# Ensure daemon is running (lazy startup)
+if ! _HOOKS_DAEMON_NONBLOCKING_START=true ensure_daemon; then
+    # raw_stdout event (generated; Plan 00189): Claude Code reads this
+    # hook's stdout RAW, so a JSON error here would be taken literally.
+    if [[ "${_HOOKS_DAEMON_STARTING:-false}" == "true" ]]; then
+        # Still starting, not failed: answered, so exit 0.
+        echo "${_HOOKS_DAEMON_STATUS_LOADING_TEXT:-⏳ hooks daemon loading…}"
+        exit 0
+    fi
+    # Diagnostic on stderr; the exit code is the event's (a value: non-zero =
+    # not handled; a display line: 0, as Claude Code blanks a failing one).
+    # This stdout is a DISPLAY line, so the outage stays visible.
+    echo "${_HOOKS_DAEMON_STATUS_DOWN_TEXT:-⚠️ DAEMON FAILED}"
+    echo "HOOKS DAEMON ERROR [daemon_startup_failed]: StatusLine hook: failed to start hooks daemon. Use the hooks-daemon skill to check logs (Skill tool: skill=hooks-daemon, args=logs)" >&2
+    exit 0
+fi
+
+# Plan 00156: no jq. send_request_stdin (status mode) injects
+# hook_event_name=Status into the payload, wraps it into the request envelope,
+# and extracts .text/.error from the daemon response with the same fallback the
+# old `jq -r` produced. Status event returns {"text": "..."} directly.
+send_request_stdin "Status" "status"
